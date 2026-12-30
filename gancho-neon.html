@@ -13,7 +13,7 @@ button{font:700 1.1rem system-ui;padding:12px 22px;border:0;border-radius:10px;b
 </style></head><body>
 <div id="menu">
 <h1>Gancho Neón</h1>
-<p>Junta el pulgar y el índice para lanzar el cable. Sepáralos para soltarte y volar. Para escalar, pellizca una pared cercana y baja la mano. Atrapa los anillos dorados.</p>
+<p>Estira pulgar, índice y meñique, y dobla los otros dos dedos para lanzar la telaraña. Abre la mano para soltarte y volar. Para escalar, haz el gesto ante una pared cercana y baja la mano. Atrapa los anillos dorados.</p>
 <button id="vr">Jugar con gafas VR</button>
 <button id="flat">Jugar sin gafas</button>
 <p id="msg">Usa el celular en horizontal.</p>
@@ -86,13 +86,14 @@ const pos=V(0,75,40),vel=V(0,0,-14),ray=new THREE.Raycaster();
 let hp=100,yaw=0,score=0,playing=false,stereo=false,mirror=false,orient=null;
 function fire(h){
  cam.updateMatrixWorld();ray.setFromCamera({x:h.sx,y:h.sy},cam);
- const hit=ray.intersectObjects(city)[0];
+ let hit=ray.intersectObjects(city)[0];
+ for(let k=1;k<=4&&!hit;k++){ray.setFromCamera({x:h.sx,y:h.sy+k*.25},cam);hit=ray.intersectObjects(city)[0];}
  if(hit&&hit.distance<9&&Math.abs(hit.face.normal.y)<.5){h.grab={b:hit.object,n:hit.face.normal.clone()};h.py=h.sy;vel.set(0,0,0);return;}
  h.anchor=hit&&hit.distance<130?hit.point.clone():ray.ray.at(55,V(0,0,0)).setY(Math.max(pos.y+28,45));
- h.len=pos.distanceTo(h.anchor)*.92;h.cable.visible=true;
+ h.len=pos.distanceTo(h.anchor)*.95;if(vel.y<0)vel.y*=.6;h.cable.visible=true;
  if(navigator.vibrate)navigator.vibrate(20);
 }
-function release(h){h.grab=null;h.anchor=null;h.cable.visible=false;}
+function release(h){if(h.anchor&&vel.length()>8){vel.multiplyScalar(1.08);vel.y+=4;}h.grab=null;h.anchor=null;h.cable.visible=false;}
 function hurt(n){hp-=n;if(navigator.vibrate)navigator.vibrate(80);if(hp<=0){hp=100;hands.forEach(release);pos.set(0,75,40);vel.set(0,0,-14);}}
 function step(dt){
  hp=Math.min(100,hp+2*dt);
@@ -101,16 +102,16 @@ function step(dt){
   pos.y=Math.max(2,pos.y+(g.auto?6*dt:(g.py-g.sy)*14));g.py=g.sy;
   if(pos.y>top+1){pos.y=top+2;pos.addScaledVector(g.grab.n,-3);release(g);}
   return;}
- vel.y-=16*dt;
+ vel.y-=20*dt;
  const fwd=V(0,0,-1).applyQuaternion(cam.quaternion);
- if(hands.some(h=>h.anchor))vel.addScaledVector(fwd,9*dt);
+ if(hands.some(h=>h.anchor)){vel.addScaledVector(fwd,7*dt);if(vel.length()>3)vel.addScaledVector(vel.clone().normalize(),9*dt);}
  pos.addScaledVector(vel,dt);
  for(const h of hands){if(!h.anchor)continue;
-  h.len=Math.max(8,h.len-4*dt);
+  h.len=Math.max(8,h.len-(pos.y<14?16:3)*dt);
   const d=pos.clone().sub(h.anchor),l=d.length();
-  if(l>h.len){d.divideScalar(l);pos.addScaledVector(d,(h.len-l)*.5);const out=vel.dot(d);if(out>0)vel.addScaledVector(d,-out);}
+  if(l>h.len){d.divideScalar(l);pos.addScaledVector(d,(h.len-l)*Math.min(1,12*dt));const out=vel.dot(d);if(out>0)vel.addScaledVector(d,-out);}
  }
- vel.multiplyScalar(1-.08*dt);vel.clampLength(0,48);
+ vel.multiplyScalar(1-.04*dt);vel.clampLength(0,52);
  if(pos.y<2){pos.y=2;if(vel.y<-25)hurt((-vel.y-25)*1.5+10);vel.y=0;vel.x*=.9;vel.z*=.9;}
  for(const b of city){const u=b.userData,dx=pos.x-b.position.x,dz=pos.z-b.position.z,px=u.w/2+1-Math.abs(dx),pz=u.d/2+1-Math.abs(dz);
   if(px>0&&pz>0&&pos.y<u.h+1.5){const py=u.h+1.5-pos.y;
@@ -137,14 +138,17 @@ function track(){
  if(!tracker||video.currentTime===lastT)return;lastT=video.currentTime;
  const res=tracker.detectForVideo(video,performance.now()),seen=[false,false];
  const th=Math.tan(cam.fov*Math.PI/360);
- res.landmarks.forEach(lm=>{
+ res.landmarks.forEach((lm,n)=>{
   let i=(mirror?1-lm[9].x:lm[9].x)<.5?0:1;if(seen[i])i=1-i;seen[i]=true;const h=hands[i];
   const ndc=p=>[(mirror?1-p.x:p.x)*2-1,1-p.y*2];
   const size=Math.hypot(lm[0].x-lm[9].x,lm[0].y-lm[9].y),depth=THREE.MathUtils.clamp(.11/size,.3,.8);
   pose(h,lm.map(p=>{const[x,y]=ndc(p),z=depth+p.z*.3;return V(x*th*cam.aspect*z,y*th*z,-z);}));
   [h.sx,h.sy]=ndc(lm[9]);
-  const gap=Math.hypot(lm[4].x-lm[8].x,lm[4].y-lm[8].y)/size;
-  if(!h.pinch&&gap<.35){h.pinch=true;fire(h);}else if(h.pinch&&gap>.55){h.pinch=false;release(h);}
+  const wl=res.worldLandmarks[n],D=(a,b)=>Math.hypot(wl[a].x-wl[b].x,wl[a].y-wl[b].y,wl[a].z-wl[b].z),ext=(t,p)=>D(t,0)/D(p,0);
+  const pose3=ext(8,6)>1.15&&ext(20,18)>1.12&&ext(12,10)<1.05&&ext(16,14)<1.05&&D(4,17)>D(2,17)*1.05;
+  const open=(ext(12,10)>1.15&&ext(16,14)>1.15)||ext(8,6)<1;
+  h.on=pose3?(h.on||0)+1:0;h.off=open?(h.off||0)+1:0;
+  if(!h.pinch&&h.on>=2){h.pinch=true;fire(h);}else if(h.pinch&&h.off>=3){h.pinch=false;release(h);}
  });
  hands.forEach((h,i)=>{if(!seen[i]){h.g.visible=false;if(h.pinch){h.pinch=false;release(h);}}});
 }
